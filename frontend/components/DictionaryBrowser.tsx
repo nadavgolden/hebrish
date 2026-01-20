@@ -107,13 +107,13 @@ const DictionaryBrowser: React.FC = () => {
                 <button
                   key={`${item.english}-${item.hebrew}-${idx}`}
                   onClick={() => handleTermClick(item.english)}
-                  className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-indigo-50 transition-colors border border-transparent hover:border-indigo-100 cursor-pointer text-right w-full"
+                  className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-indigo-50 transition-colors border border-transparent hover:border-indigo-100 cursor-pointer text-right w-full min-w-0"
                 >
-                  <span className="text-sm font-semibold text-indigo-700 font-mono tracking-tight flex-shrink-0">{item.english}</span>
+                  <span className="text-sm font-semibold text-indigo-700 font-mono tracking-tight max-w-[40%] min-w-0 break-words">{item.english}</span>
                   <svg className="w-4 h-4 text-slate-300 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
                   </svg>
-                  <span className="text-sm font-medium text-slate-800 text-right flex-grow">{item.hebrew}</span>
+                  <span className="text-sm font-medium text-slate-800 text-right flex-1 min-w-0">{item.hebrew}</span>
                 </button>
               ))
             ) : (
