@@ -55,8 +55,32 @@ class HebrewTranslatorAgent:
         try:
             with open(dictionary_file, 'r', encoding='utf-8') as f:
                 data = json.load(f)
-                terms = data.get('terms', {})
+                terms_raw = data.get('terms', {})
                 metadata = data.get('dictionary_metadata', [])
+                
+                # Convert new format (list of dicts) to old format (list of strings) for compatibility
+                # The translator agent expects List[str] of Hebrew translations
+                terms = {}
+                for eng_term, translations in terms_raw.items():
+                    hebrew_list = []
+                    for trans in translations:
+                        if isinstance(trans, dict):
+                            # New format: extract Hebrew from dict
+                            hebrew = trans.get('hebrew', '')
+                            if hebrew:
+                                hebrew_list.append(hebrew)
+                        else:
+                            # Old format: already a string (backward compatibility)
+                            hebrew_list.append(trans)
+                    # Remove duplicates while preserving order
+                    seen = set()
+                    unique_hebrew = []
+                    for heb in hebrew_list:
+                        if heb not in seen:
+                            seen.add(heb)
+                            unique_hebrew.append(heb)
+                    terms[eng_term] = unique_hebrew
+                
                 logger.info(f"Loaded dictionary with {len(terms)} terms from {len(metadata)} dictionaries")
                 return terms, metadata
         except FileNotFoundError:

@@ -1,5 +1,5 @@
 
-import { TranslationResult } from "../types";
+import { TranslationResult, TermDetails } from "../types";
 
 // Use relative URL in browser (nginx will proxy), absolute URL for SSR
 const API_BASE_URL = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' ? '' : 'http://localhost:5000');
@@ -67,6 +67,31 @@ export const searchDictionary = async (searchTerm: string, page: number = 1, per
     return await response.json();
   } catch (error) {
     console.error('Dictionary search error:', error);
+    throw error;
+  }
+};
+
+export const getTermDetails = async (term: string): Promise<TermDetails> => {
+  try {
+    const url = API_BASE_URL ? `${API_BASE_URL}/api/dictionary/term/${encodeURIComponent(term)}` : `/api/dictionary/term/${encodeURIComponent(term)}`;
+    const response = await fetch(url);
+    
+    if (!response.ok) {
+      let errorMessage = `Failed to fetch term details: ${response.statusText}`;
+      try {
+        const errorData = await response.json();
+        if (errorData.error) {
+          errorMessage = errorData.error;
+        }
+      } catch {
+        // If response is not JSON, use statusText
+      }
+      throw new Error(errorMessage);
+    }
+
+    return await response.json();
+  } catch (error) {
+    console.error('Term details error:', error);
     throw error;
   }
 };

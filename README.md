@@ -20,14 +20,11 @@ hebrish/
 ├── data/                # Dictionary data files
 │   └── all_dictionaries.json  # Main dictionary (83K+ terms)
 │
-├── docker/              # Docker configuration
-│   ├── docker-compose.yml
-│   ├── Dockerfile.backend
-│   ├── Dockerfile.frontend
-│   └── nginx.conf
-│
-└── scripts/             # Utility scripts
-    └── convert_dictionary.py
+└── docker/              # Docker configuration
+    ├── docker-compose.yml
+    ├── Dockerfile.backend
+    ├── Dockerfile.frontend
+    └── nginx.conf
 ```
 
 ## Quick Start with Docker

@@ -5,23 +5,28 @@ import os
 app = Flask(__name__)
 CORS(app)  # Enable CORS for React app
 
+# Dictionary file path - computed once at module load
+DICTIONARY_PATH = '/app/data/all_dictionaries.json'
+
 # Lazy-load translator to avoid import issues
 _translator = None
+_dictionary_data = None
+
+def get_dictionary_data():
+    """Load dictionary data once and cache it for reuse."""
+    global _dictionary_data
+    if _dictionary_data is None:
+        import json
+        with open(DICTIONARY_PATH, 'r', encoding='utf-8') as f:
+            _dictionary_data = json.load(f)
+    return _dictionary_data
 
 def get_translator():
     global _translator
     if _translator is None:
         from translator_agent import HebrewTranslatorAgent
-        import os
-        # Try relative path first (for local development)
-        dict_path = os.path.join(os.path.dirname(__file__), '..', 'data', 'all_dictionaries.json')
-        # Handle Docker volume mount path
-        if not os.path.exists(dict_path):
-            dict_path = os.path.join('/app', 'data', 'all_dictionaries.json')
-        # Normalize path
-        dict_path = os.path.abspath(dict_path)
         _translator = HebrewTranslatorAgent(
-            dictionary_file=dict_path,
+            dictionary_file=DICTIONARY_PATH,
             api_key=os.getenv('GEMINI_API_KEY')
         )
     return _translator
@@ -68,35 +73,41 @@ def get_dictionary():
         page = int(request.args.get('page', 1))
         per_page = int(request.args.get('per_page', 50))
         
-        # Load dictionary
-        import json
-        import os
-        # Try relative path first (for local development)
-        dict_path = os.path.join(os.path.dirname(__file__), '..', 'data', 'all_dictionaries.json')
-        # Handle Docker volume mount path
-        if not os.path.exists(dict_path):
-            dict_path = os.path.join('/app', 'data', 'all_dictionaries.json')
-        # Normalize path
-        dict_path = os.path.abspath(dict_path)
-        with open(dict_path, 'r', encoding='utf-8') as f:
-            data = json.load(f)
-        
+        # Load dictionary (cached)
+        data = get_dictionary_data()
         terms = data['terms']
         
         # Filter if search provided
         if search:
             filtered = {
                 k: v for k, v in terms.items()
-                if search in k.lower() or any(search in h for h in v)
+                if search in k.lower() or any(
+                    search in trans.get('hebrew', '') if isinstance(trans, dict) else search in str(trans)
+                    for trans in v
+                )
             }
         else:
             filtered = terms
         
         # Convert to array format
-        entries = [
-            {'english': eng, 'hebrew': heb[0] if heb else '', 'category': 'General'}
-            for eng, heb in filtered.items()
-        ]
+        # Handle both old format (list of strings) and new format (list of dicts)
+        entries = []
+        for eng, translations in filtered.items():
+            if translations:
+                # New format: list of dicts with 'hebrew' and 'dictionary_code'
+                if isinstance(translations[0], dict):
+                    first_translation = translations[0].get('hebrew', '')
+                else:
+                    # Old format: list of strings (backward compatibility)
+                    first_translation = translations[0] if isinstance(translations[0], str) else ''
+            else:
+                first_translation = ''
+            
+            entries.append({
+                'english': eng,
+                'hebrew': first_translation,
+                'category': 'General'
+            })
         
         # Paginate
         start = (page - 1) * per_page
@@ -109,6 +120,82 @@ def get_dictionary():
             'page': page,
             'per_page': per_page,
             'total_pages': (len(entries) + per_page - 1) // per_page
+        })
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/dictionary/term/<term>', methods=['GET'])
+def get_term_details(term):
+    """Get detailed information about a specific term."""
+    try:
+        from urllib.parse import quote
+        
+        # Load dictionary (cached)
+        data = get_dictionary_data()
+        terms = data['terms']
+        dictionary_metadata = data.get('dictionary_metadata', [])
+        
+        # Normalize term for lookup
+        normalized_term = term.lower().strip()
+        
+        # Check if term exists
+        if normalized_term not in terms:
+            return jsonify({'error': 'Term not found'}), 404
+        
+        translations = terms[normalized_term]
+        
+        # Extract Hebrew translations and dictionary codes from the new structure
+        hebrew_translations = []
+        dict_codes_set = set()
+        
+        # Handle both old format (list of strings) and new format (list of dicts)
+        for trans in translations:
+            if isinstance(trans, dict):
+                # New format: dict with 'hebrew' and 'dictionary_code'
+                hebrew = trans.get('hebrew', '')
+                dict_code = trans.get('dictionary_code')
+                if hebrew:
+                    hebrew_translations.append(hebrew)
+                if dict_code:
+                    dict_codes_set.add(dict_code)
+            else:
+                # Old format: just a string (backward compatibility)
+                hebrew_translations.append(trans)
+        
+        # Remove duplicate Hebrew translations while preserving order
+        seen_hebrew = set()
+        unique_hebrew = []
+        for heb in hebrew_translations:
+            if heb not in seen_hebrew:
+                seen_hebrew.add(heb)
+                unique_hebrew.append(heb)
+        hebrew_translations = unique_hebrew
+        
+        # Construct search URL for Hebrew Academy website
+        search_url = f"https://terms.hebrew-academy.org.il/Millonim?SearchTerm={quote(term)}"
+        
+        # Find which dictionaries contain this term using dictionary codes from translations
+        dictionaries = []
+        dict_metadata_map = {d.get('dictionary_code', ''): d for d in dictionary_metadata}
+        
+        for dict_code in dict_codes_set:
+            if dict_code in dict_metadata_map:
+                dict_info = dict_metadata_map[dict_code]
+                dictionaries.append({
+                    'code': dict_code,
+                    'name': dict_info.get('dictionary_name', ''),
+                    'url': dict_info.get('dictionary_url', ''),
+                    'genre': dict_info.get('genre', ''),
+                    'keywords': dict_info.get('keywords', '')
+                })
+        
+        return jsonify({
+            'term': term,
+            'normalized_term': normalized_term,
+            'hebrew_translations': hebrew_translations,
+            'dictionaries': dictionaries,
+            'total_dictionaries': len(dictionaries),
+            'search_url': search_url
         })
     except Exception as e:
         return jsonify({'error': str(e)}), 500

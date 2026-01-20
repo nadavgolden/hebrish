@@ -5,6 +5,23 @@ export interface DictionaryEntry {
   category?: string;
 }
 
+export interface DictionaryInfo {
+  code: string;
+  name: string;
+  url: string;
+  genre?: string;
+  keywords?: string;
+}
+
+export interface TermDetails {
+  term: string;
+  normalized_term: string;
+  hebrew_translations: string[];
+  dictionaries: DictionaryInfo[];
+  total_dictionaries: number;
+  search_url: string;
+}
+
 export interface TranslationResult {
   original: string;
   translated: string;

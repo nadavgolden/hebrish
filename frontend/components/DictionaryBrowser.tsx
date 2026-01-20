@@ -1,7 +1,8 @@
 
 import React, { useState, useEffect } from 'react';
-import { searchDictionary } from '../services/apiService';
-import { DictionaryEntry } from '../types';
+import { searchDictionary, getTermDetails } from '../services/apiService';
+import { DictionaryEntry, TermDetails } from '../types';
+import TermDetailModal from './TermDetailModal';
 
 const DictionaryBrowser: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
@@ -10,6 +11,10 @@ const DictionaryBrowser: React.FC = () => {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [error, setError] = useState<string | null>(null);
+  const [selectedTerm, setSelectedTerm] = useState<string | null>(null);
+  const [termDetails, setTermDetails] = useState<TermDetails | null>(null);
+  const [termDetailsLoading, setTermDetailsLoading] = useState(false);
+  const [isModalOpen, setIsModalOpen] = useState(false);
 
   useEffect(() => {
     const fetchEntries = async () => {
@@ -34,6 +39,29 @@ const DictionaryBrowser: React.FC = () => {
 
     return () => clearTimeout(timeoutId);
   }, [searchTerm, page]);
+
+  const handleTermClick = async (term: string) => {
+    setSelectedTerm(term);
+    setTermDetailsLoading(true);
+    setIsModalOpen(true);
+    setTermDetails(null);
+    
+    try {
+      const details = await getTermDetails(term);
+      setTermDetails(details);
+    } catch (error) {
+      console.error('Failed to fetch term details:', error);
+      setError(error instanceof Error ? error.message : 'אירעה שגיאה בטעינת פרטי המונח');
+    } finally {
+      setTermDetailsLoading(false);
+    }
+  };
+
+  const handleCloseModal = () => {
+    setIsModalOpen(false);
+    setSelectedTerm(null);
+    setTermDetails(null);
+  };
 
   return (
     <div id="dictionary" className="bg-white rounded-2xl shadow-sm border border-slate-200 p-6">
@@ -76,13 +104,17 @@ const DictionaryBrowser: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {entries.length > 0 ? (
               entries.map((item, idx) => (
-                <div key={`${item.english}-${item.hebrew}-${idx}`} className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-indigo-50 transition-colors border border-transparent hover:border-indigo-100">
+                <button
+                  key={`${item.english}-${item.hebrew}-${idx}`}
+                  onClick={() => handleTermClick(item.english)}
+                  className="flex items-center gap-3 p-3 rounded-xl bg-slate-50 hover:bg-indigo-50 transition-colors border border-transparent hover:border-indigo-100 cursor-pointer text-right w-full"
+                >
                   <span className="text-sm font-semibold text-indigo-700 font-mono tracking-tight flex-shrink-0">{item.english}</span>
                   <svg className="w-4 h-4 text-slate-300 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
                   </svg>
                   <span className="text-sm font-medium text-slate-800 text-right flex-grow">{item.hebrew}</span>
-                </div>
+                </button>
               ))
             ) : (
               <div className="col-span-full py-12 text-center">
@@ -114,6 +146,13 @@ const DictionaryBrowser: React.FC = () => {
           )}
         </>
       )}
+
+      <TermDetailModal
+        termDetails={termDetails}
+        isOpen={isModalOpen}
+        onClose={handleCloseModal}
+        isLoading={termDetailsLoading}
+      />
     </div>
   );
 };
