@@ -62,6 +62,14 @@ const App: React.FC = () => {
               placeholder="לדוגמה: הלכתי ל-Startup שלי וראיתי שה-Interface של ה-App לא עובד טוב ב-Browser..."
               value={inputText}
               onChange={(e) => setInputText(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                  e.preventDefault();
+                  if (inputText.trim() && status !== AppStatus.LOADING) {
+                    handleTranslate();
+                  }
+                }
+              }}
             />
             <button
               onClick={handleTranslate}
