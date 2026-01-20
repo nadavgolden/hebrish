@@ -104,21 +104,17 @@ class HebrewTranslatorAgent:
             'total': len(self.dictionary_metadata)
         }
     
-    def _lookup_term(self, term: str, dictionary_code: Optional[str] = None) -> Dict[str, Any]:
+    def _lookup_single_term(self, term: str, dictionary_code: Optional[str] = None) -> Dict[str, Any]:
         """
-        Look up a term in the dictionary. Called by the LLM via function calling.
+        Look up a single term in the dictionary.
         
         Args:
             term: English term to look up (case-insensitive, normalized)
             dictionary_code: Optional dictionary code to search in specific dictionary.
-                           Note: Since terms are aggregated, this searches all dictionaries
-                           but can help identify relevant dictionaries by genre/keywords.
         
         Returns:
             Dict with 'found' (bool), 'translations' (list), 'term' (str), and optionally 'dictionary_info'
         """
-        logger.info(f"Looking up term: '{term}'" + (f" in dictionary {dictionary_code}" if dictionary_code else ""))
-        
         # Normalize the term
         normalized = term.lower().strip()
         
@@ -133,7 +129,7 @@ class HebrewTranslatorAgent:
                 if dict_info:
                     result['dictionary_info'] = dict_info
             
-            logger.info(f"Found term '{term}' (normalized: '{normalized}'): {translations}")
+            logger.debug(f"Found term '{term}' (normalized: '{normalized}'): {len(translations)} translations")
             return result
         
         # Case-insensitive search
@@ -147,32 +143,64 @@ class HebrewTranslatorAgent:
                     if dict_info:
                         result['dictionary_info'] = dict_info
                 
-                logger.info(f"Found term '{term}' (case-insensitive match: '{key}'): {value}")
+                logger.debug(f"Found term '{term}' (case-insensitive match: '{key}'): {len(value)} translations")
                 return result
         
-        logger.warning(f"Term not found in dictionary: '{term}' (normalized: '{normalized}')")
+        logger.debug(f"Term not found: '{term}' (normalized: '{normalized}')")
         return {'found': False, 'translations': [], 'term': term}
+    
+    def _lookup_terms(self, terms: List[str], dictionary_code: Optional[str] = None) -> List[Dict[str, Any]]:
+        """
+        Look up one or more terms in the dictionary. Called by the LLM via function calling.
+        
+        Args:
+            terms: List of English terms to look up
+            dictionary_code: Optional dictionary code to search in specific dictionary.
+                           Note: Since terms are aggregated, this searches all dictionaries
+                           but can help identify relevant dictionaries by genre/keywords.
+        
+        Returns:
+            List of dicts, each with 'found' (bool), 'translations' (list), 'term' (str)
+        """
+        if len(terms) == 1:
+            logger.info(f"Looking up term: '{terms[0]}'" + (f" in dictionary {dictionary_code}" if dictionary_code else ""))
+        else:
+            logger.info(f"Batch lookup: {len(terms)} terms" + (f" in dictionary {dictionary_code}" if dictionary_code else ""))
+        
+        results = [self._lookup_single_term(t, dictionary_code) for t in terms]
+        found_count = sum(1 for r in results if r.get('found'))
+        
+        if len(terms) == 1:
+            if results[0].get('found'):
+                logger.info(f"Found term '{terms[0]}': {len(results[0].get('translations', []))} translations")
+            else:
+                logger.warning(f"Term not found: '{terms[0]}'")
+        else:
+            logger.info(f"Batch lookup complete: {found_count}/{len(terms)} terms found")
+        
+        return results
     
     def _create_tool_definition(self) -> types.Tool:
         """Create the function calling tool definitions for dictionary operations."""
         return types.Tool(
             function_declarations=[
                 types.FunctionDeclaration(
-                    name="lookup_term",
-                    description="Look up an English term in the Hebrew Academy dictionary. Returns Hebrew translations if found.",
+                    name="lookup_terms",
+                    description="Look up one or more English terms in the Hebrew Academy dictionary. Returns a dictionary with 'results' key containing an array of lookup results. Each result has 'found' (bool), 'translations' (array), and 'term' (string). For efficiency, look up multiple terms at once when possible.",
                     parameters=types.Schema(
                         type="object",
                         properties={
-                            "term": types.Schema(
-                                type="string",
-                                description="The English term to look up (e.g., 'bug', 'project manager', 'regression'). For Hebrish words, provide the English equivalent."
+                            "terms": types.Schema(
+                                type="array",
+                                items=types.Schema(type="string"),
+                                description="Array of English terms to look up (e.g., ['bug'] for single term, ['bug', 'project manager', 'regression'] for multiple). For Hebrish words, provide the English equivalent."
                             ),
                             "dictionary_code": types.Schema(
                                 type="string",
                                 description="Optional: Dictionary code to search in a specific dictionary. Use list_dictionaries to see available codes."
                             )
                         },
-                        required=["term"]
+                        required=["terms"]
                     )
                 ),
                 types.FunctionDeclaration(
@@ -192,7 +220,7 @@ class HebrewTranslatorAgent:
         return """אתה מומחה להנגשת השפה העברית. תפקידך לקבל טקסט בעברית המכיל מונחים לועזיים (באנגלית או "עברית" - מילים באנגלית הכתובות באותיות עבריות) ולהמיר את כל המונחים הלועזיים למונחים עבריים תקניים.
 
 יש לך גישה לכל המילון המלא (83,000+ מונחים מ-304 מילונים) דרך הפונקציות הבאות:
-- lookup_term: חפש מונח במילון. ניתן לציין dictionary_code לחיפוש במילון ספציפי
+- lookup_terms: חפש מונח או מספר מונחים במילון (העבר מערך של מונחים לחיפוש יעיל). ניתן לציין dictionary_code לחיפוש במילון ספציפי
 - list_dictionaries: רשימת כל המילונים הזמינים עם המטא-דאטה שלהם (שם, קוד, ז'אנר, מילות מפתח, שנת זכויות, URL)
 
 **חשוב מאוד - הבנת הקונטקסט:**
@@ -206,7 +234,7 @@ class HebrewTranslatorAgent:
 1. זהה את הקונטקסט והתחום של הטקסט (טכנולוגיה, רפואה, משפטים, כלכלה, וכו')
 2. אם צריך, קרא ל-list_dictionaries כדי למצוא מילונים רלוונטיים לתחום
 3. זהה מונחים באנגלית (אותיות לטיניות) ומילים "עברית" (תעתיק באותיות עבריות כמו "באג", "ג'וב", "פרוג׳קט מנג׳ר", "הריגרשן", "טסטינג")
-4. עבור כל מונח שזיהית, חפש אותו במילון הרלוונטי לתחום הטקסט (השתמש ב-dictionary_code)
+4. עבור כל מונח שזיהית, חפש אותו במילון הרלוונטי לתחום הטקסט (השתמש ב-dictionary_code). **לחיסכון בזמן ובשיחות API, חפש מספר מונחים יחד באמצעות lookup_terms עם מערך של מונחים**
 5. אם מונח נמצא במילון, החלף אותו בתרגום העברי מהמילון הרלוונטי
 4. אם מונח לא נמצא במילון:
    - נסה לחפש וריאציות של המילה (למשל: יחיד/רבים, צורות פועל/שם עצם, וריאציות כתיב נפוצות)
@@ -230,12 +258,23 @@ class HebrewTranslatorAgent:
         Returns:
             True if function was handled, False otherwise
         """
-        if function_call.name == "lookup_term":
-            term = function_call.args.get("term", "")
+        if function_call.name == "lookup_terms":
+            terms = function_call.args.get("terms", [])
+            if not isinstance(terms, list):
+                terms = [terms]
             dictionary_code = function_call.args.get("dictionary_code")
-            logger.debug(f"LLM requested lookup for term: '{term}'" + (f" in dictionary {dictionary_code}" if dictionary_code else ""))
+            term_display = f"[{len(terms)} terms]" if len(terms) > 1 else f"'{terms[0]}'"
+            logger.info(f"LLM function call: lookup_terms({term_display}" + (f", dict={dictionary_code}" if dictionary_code else "") + ")")
             
-            lookup_result = self._lookup_term(term, dictionary_code)
+            lookup_result = self._lookup_terms(terms, dictionary_code)
+            found_count = sum(1 for r in lookup_result if r.get('found'))
+            if len(terms) > 1:
+                logger.debug(f"Batch lookup result: {found_count}/{len(lookup_result)} terms found")
+            else:
+                logger.debug(f"Lookup result: found={lookup_result[0].get('found')}, translations_count={len(lookup_result[0].get('translations', []))}")
+            
+            # Wrap list result in dict for FunctionResponse (API expects dict, not list)
+            response_dict = {'results': lookup_result}
             
             # Add function call and response to conversation
             messages.append(types.Content(
@@ -245,16 +284,17 @@ class HebrewTranslatorAgent:
             messages.append(types.Content(
                 role="user",
                 parts=[types.Part(function_response=types.FunctionResponse(
-                    name="lookup_term",
-                    response=lookup_result
+                    name="lookup_terms",
+                    response=response_dict
                 ))]
             ))
             return True
         
         elif function_call.name == "list_dictionaries":
-            logger.debug("LLM requested list of dictionaries")
+            logger.info("LLM function call: list_dictionaries()")
             
             dict_list_result = self._list_dictionaries()
+            logger.debug(f"List dictionaries result: {dict_list_result.get('total', 0)} dictionaries")
             
             # Add function call and response to conversation
             messages.append(types.Content(
@@ -296,9 +336,11 @@ class HebrewTranslatorAgent:
     def _parse_json_response(self, text: str) -> Dict:
         """Parse JSON from response text, handling markdown code blocks."""
         # Remove markdown code blocks if present
-        if text.startswith('```'):
+        had_markdown = text.startswith('```')
+        if had_markdown:
             text = re.sub(r'^```(?:json)?\s*', '', text)
             text = re.sub(r'\s*```$', '', text)
+            logger.debug("Removed markdown code blocks from response")
         
         # Extract JSON object
         json_match = re.search(r'\{.*\}', text, re.DOTALL)
@@ -306,10 +348,12 @@ class HebrewTranslatorAgent:
             text = json_match.group(0)
         
         try:
-            return json.loads(text)
+            parsed = json.loads(text)
+            logger.debug(f"JSON parsed successfully: has_translated={'translated' in parsed}, changes_count={len(parsed.get('changes', []))}")
+            return parsed
         except json.JSONDecodeError as e:
             logger.error(f"Failed to parse JSON: {e}")
-            logger.debug(f"Response text: {text[:200]}...")
+            logger.debug(f"Response text (first 200 chars): {text[:200]}...")
             raise RuntimeError("Failed to parse Gemini JSON response. Please try again.")
     
     def _translate_directly(self, text: str, show_original: bool = True) -> Dict:
@@ -326,6 +370,7 @@ class HebrewTranslatorAgent:
         if not self.client_available:
             raise RuntimeError("Gemini API is not available.")
         
+        logger.info(f"Starting translation: text_len={len(text)}")
         tool = self._create_tool_definition()
         system_instruction = self._create_system_instruction()
         prompt = f"""טקסט לתרגום:
@@ -337,6 +382,7 @@ class HebrewTranslatorAgent:
         
         for iteration in range(self.MAX_FUNCTION_CALL_ITERATIONS):
             try:
+                logger.debug(f"Gemini API call: iteration={iteration+1}/{self.MAX_FUNCTION_CALL_ITERATIONS}")
                 response = self.client.models.generate_content(
                     model=self.MODEL_NAME,
                     contents=messages,
@@ -353,18 +399,25 @@ class HebrewTranslatorAgent:
                 if response.candidates and response.candidates[0].content.parts:
                     part = response.candidates[0].content.parts[0]
                     if hasattr(part, 'function_call') and part.function_call:
+                        func_name = part.function_call.name if hasattr(part.function_call, 'name') else 'unknown'
+                        logger.debug(f"Function call detected: {func_name}")
                         if self._handle_function_call(part.function_call, messages):
                             continue  # Continue loop to get next response
                 
                 # Extract text response
                 result_text = self._extract_text_from_response(response)
                 if result_text:
-                    return self._parse_json_response(result_text)
+                    logger.debug(f"Translation complete after {iteration+1} iterations")
+                    parsed = self._parse_json_response(result_text)
+                    changes_count = len(parsed.get('changes', []))
+                    logger.info(f"Translation result: {changes_count} changes identified")
+                    return parsed
                 
             except Exception as e:
-                logger.error(f"Error in translation iteration {iteration}: {e}")
+                logger.error(f"Error in translation iteration {iteration+1}: {e}")
                 raise RuntimeError(f"Failed to translate: {e}")
         
+        logger.error(f"Translation failed: max iterations ({self.MAX_FUNCTION_CALL_ITERATIONS}) reached")
         raise RuntimeError(f"Maximum function calling iterations ({self.MAX_FUNCTION_CALL_ITERATIONS}) reached")
     
     def translate_text(self, text: str, show_original: bool = True) -> str:
@@ -409,7 +462,7 @@ class HebrewTranslatorAgent:
             else:
                 not_found.append(change_data)
         
-        return {
+        result_summary = {
             'translated_text': result.get('translated', text),
             'translations': translations,
             'not_found': not_found,
@@ -417,6 +470,9 @@ class HebrewTranslatorAgent:
             'translated': len(translations),
             'missing': len(not_found)
         }
+        
+        logger.info(f"Translation summary: {result_summary['translated']}/{result_summary['total_terms_found']} terms translated, {result_summary['missing']} not found")
+        return result_summary
 
 
 def main():

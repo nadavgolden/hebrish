@@ -1,9 +1,18 @@
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import os
+import logging
 
 app = Flask(__name__)
 CORS(app)  # Enable CORS for React app
+
+# Set up logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S'
+)
+logger = logging.getLogger(__name__)
 
 # Dictionary file path - computed once at module load
 DICTIONARY_PATH = '/app/data/all_dictionaries.json'
@@ -24,11 +33,13 @@ def get_dictionary_data():
 def get_translator():
     global _translator
     if _translator is None:
+        logger.info("Initializing translator agent")
         from translator_agent import HebrewTranslatorAgent
         _translator = HebrewTranslatorAgent(
             dictionary_file=DICTIONARY_PATH,
             api_key=os.getenv('GEMINI_API_KEY')
         )
+        logger.info("Translator agent initialized")
     return _translator
 
 @app.route('/api/translate', methods=['POST'])
@@ -37,11 +48,15 @@ def translate():
     try:
         data = request.json
         text = data.get('text', '')
+        text_len = len(text) if text else 0
+        logger.info(f"Translation request: text_len={text_len}")
         
         if not text:
+            logger.warning("Translation request with empty text")
             return jsonify({'error': 'No text provided'}), 400
         
         translator = get_translator()
+        logger.debug(f"Starting translation for text: {text[:50]}...")
         result = translator.translate_with_details(text)
         
         # Format response to match React app's expected format
@@ -54,15 +69,20 @@ def translate():
                 'to': trans['hebrew']
             })
         
+        translations_count = len(result.get('translations', []))
+        not_found_count = len(result.get('not_found', []))
+        logger.info(f"Translation complete: {translations_count} translated, {not_found_count} not found")
+        
         return jsonify({
             'original': text,
             'translated': result['translated_text'],
             'changes': changes
         })
     except RuntimeError as e:
-        # Handle API configuration errors
+        logger.error(f"Translation RuntimeError: {e}")
         return jsonify({'error': str(e)}), 503
     except Exception as e:
+        logger.error(f"Translation error: {e}", exc_info=True)
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/dictionary', methods=['GET'])
@@ -72,6 +92,7 @@ def get_dictionary():
         search = request.args.get('search', '').lower()
         page = int(request.args.get('page', 1))
         per_page = int(request.args.get('per_page', 50))
+        logger.info(f"Dictionary search: search='{search}', page={page}, per_page={per_page}")
         
         # Load dictionary (cached)
         data = get_dictionary_data()
@@ -86,6 +107,7 @@ def get_dictionary():
                     for trans in v
                 )
             }
+            logger.debug(f"Search filtered {len(filtered)} terms from {len(terms)} total")
         else:
             filtered = terms
         
@@ -114,6 +136,8 @@ def get_dictionary():
         end = start + per_page
         paginated = entries[start:end]
         
+        logger.info(f"Dictionary search result: {len(paginated)} entries on page {page} of {(len(entries) + per_page - 1) // per_page}")
+        
         return jsonify({
             'entries': paginated,
             'total': len(entries),
@@ -122,6 +146,7 @@ def get_dictionary():
             'total_pages': (len(entries) + per_page - 1) // per_page
         })
     except Exception as e:
+        logger.error(f"Dictionary search error: {e}", exc_info=True)
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/dictionary/term/<term>', methods=['GET'])
@@ -129,6 +154,8 @@ def get_term_details(term):
     """Get detailed information about a specific term."""
     try:
         from urllib.parse import quote
+        
+        logger.info(f"Term details request: term='{term}'")
         
         # Load dictionary (cached)
         data = get_dictionary_data()
@@ -140,6 +167,7 @@ def get_term_details(term):
         
         # Check if term exists
         if normalized_term not in terms:
+            logger.warning(f"Term not found: '{term}' (normalized: '{normalized_term}')")
             return jsonify({'error': 'Term not found'}), 404
         
         translations = terms[normalized_term]
@@ -189,6 +217,8 @@ def get_term_details(term):
                     'keywords': dict_info.get('keywords', '')
                 })
         
+        logger.info(f"Term details: '{term}' found in {len(dictionaries)} dictionaries, {len(hebrew_translations)} translations")
+        
         return jsonify({
             'term': term,
             'normalized_term': normalized_term,
@@ -198,6 +228,7 @@ def get_term_details(term):
             'search_url': search_url
         })
     except Exception as e:
+        logger.error(f"Term details error: {e}", exc_info=True)
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/health', methods=['GET'])
